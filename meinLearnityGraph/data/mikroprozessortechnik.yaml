@@ -1,0 +1,75 @@
+# informatik.yaml
+# Learnities für die Gruppe "Informatik"
+#
+# Schema für Lernziele (goals):
+#   id:    eindeutige Kennung des Ziels (wird von "evidences" referenziert)
+#   level: Bloom-Stufe: wissen | verstehen | anwenden | analysieren | synthetisieren | evaluieren
+#   text:  operationalisiertes Ziel, zu lesen als "Die Studierenden können ..."
+#
+# Typische Stufen je Knotentyp:
+#   knowledge  -> wissen, verstehen (höchstens anwenden)
+#   skill      -> anwenden, analysieren
+#   artifact   -> synthetisieren (+ evidences: welche Ziele das Artefakt belegt)
+#   experience -> evaluieren, Reflexion
+#
+# status: done | in progress (fehlt der Status, gilt "in progress")
+#
+# Hinweis: "status" beschreibt den Stand einer Person und gehört langfristig
+# in den persönlichen Graphen, nicht in den Kursgraphen.
+
+relation_types:
+  required for: {from: [knowledge, skill], to: [knowledge, skill], acyclic: true}
+  specializes:  {from: [knowledge], to: [knowledge]}
+  relates to:   {from: any, to: any, directed: false}
+  applied for:  {from: [knowledge, skill], to: [skill, experience]}
+  produces:     {from: [skill, experience], to: [artifact]}
+
+groups:
+  - id: mikro
+    name: "Mikroprozessortechnik"
+    richtziel: " "
+
+learnities:
+  # ------------------------------------------------------------------
+  # Organisation
+  # ------------------------------------------------------------------
+  - id: einfuehrung
+    name: "Einführungsveranstaltung"
+    type: knowledge
+    group: "Mikroprozessortechnik"
+    status: "in progress"
+    groblernziel: "Die Studierenden können sich im Kurs und im Learnity-Graphen orientieren."
+    goals:
+      - id: ein1
+        level: wissen
+        text: "den Aufbau des Kurses und das Zusammenspiel von Vorlesung, Selbststudium und Praktikum beschreiben"
+      - id: ein2
+        level: verstehen
+        text: "die Knotentypen und Relationen eines Learnity-Graphen erklären"
+      - id: ein3
+        level: wissen
+        text: "wie für diesen Kurs benötigte Software installiert und eingerichtet wird"
+      - id: ein4
+        level: anwenden
+        text: "einen eigenen Learnity-Graphen in YAML anlegen und weiterentwickeln"
+
+  # ------------------------------------------------------------------
+  # Knowledge-Knoten: Vorlesungen
+  # ------------------------------------------------------------------
+  - id: anwenden_von_git 
+    name: "Anwenden von Git"
+    type: skill
+    group: "Mikroprozessortechnik"
+    status: "in progress"
+        
+
+  # ------------------------------------------------------------------
+  # Skill-, Experience- und Artifact-Knoten
+  # ------------------------------------------------------------------
+  
+
+relations:
+  # Orientierung und Einstieg
+  - from: einfuehrung
+    to: einfuehrung
+    type: relates to

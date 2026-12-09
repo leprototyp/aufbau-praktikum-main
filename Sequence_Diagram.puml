@@ -1,0 +1,220 @@
+@startuml ADC_StateMachine_Sequence
+!define RECTANGLE
+skinparam backgroundColor #f0f0f0
+skinparam defaultFontSize 11
+
+actor User as user
+participant "Main Loop" as main
+participant "TIM1 HW" as timer
+participant "ADC1 HW" as adc
+participant "ADC ISR<br/>(IRQHandler)" as adc_isr
+participant "HAL_ADC_<br/>ConvCpltCallback" as adc_cb
+participant "Filter<br/>(FIR)" as filter
+participant "State Machine<br/>(StateMachine_Run)" as state_machine
+participant "Button ISR<br/>(EXTI15_10)" as button_isr
+participant "GPIO (PA5)<br/>Robot Stop" as gpio
+
+== Initialization Phase ==
+note over main
+  main() Startup Sequence
+end note
+
+main -> main: HAL_Init()
+main -> main: SystemClock_Config()\n(84 MHz)
+main -> main: MX_GPIO_Init()
+main -> main: MX_TIM1_Init()\n(1 kHz OC Channel 1)
+main -> main: MX_ADC1_Init()
+main -> main: init_current_meas()\n(FIR Filter Init)
+
+== Interrupt Enable Phase ==
+main -> adc: HAL_ADC_Start_IT(&hadc1)\n(Enable EOC Interrupt)
+main -> timer: HAL_TIM_Base_Start(&htim1)
+main -> timer: HAL_TIM_OC_Start(&htim1, CH1)
+
+== Main Loop - 1st Iteration ==
+note over main
+  while(1) { StateMachine_Run() }
+end note
+
+main -> state_machine: StateMachine_Run()
+state_machine -> state_machine: switch(currentState)
+note over state_machine
+  Check currentEvent
+  Update State if needed
+  Reset Event: EVENT_NONE
+end note
+state_machine --> main: return
+
+== Timer Trigger - 1 ms Interval ==
+note over timer
+  1 kHz Counter Overflow
+  Timer Count: 0...5...9
+  At Count=5: OC Event!
+end note
+
+timer -> adc: Trigger Signal (RISING)
+note over adc
+  External Trigger Detected
+  ADC Starts Conversion
+  ~3-5 µs conversion time
+end note
+
+== ADC Conversion Complete ==
+adc -> adc: Conversion Complete
+adc -> adc: EOC Flag Set
+note over adc
+  ADC_SR.EOC = 1
+  Interrupt Pending
+end note
+
+adc -> adc_isr: NVIC→CPU\nADC_IRQn = 18
+note over adc_isr
+  Latency: ~7-10 µs
+  Context Save (push registers)
+end note
+
+adc_isr -> adc_isr: void ADC_IRQHandler(void)
+note over adc_isr
+  [stm32f4xx_it.c Line 205]
+  HAL_ADC_IRQHandler(&hadc1)
+  - Clear EOC Flag
+  - Read ADC Value
+end note
+
+adc_isr -> adc_cb: HAL_ADC_ConvCpltCallback(&hadc1)
+note over adc_cb
+  [QProduktion.c Line 111]
+  Starts Callback Execution
+end note
+
+adc_cb -> adc_cb: Read ADC Value
+note over adc_cb
+  voltage = (ADC_Value / 4095) * 3.3V
+  Example: 2047 → 1.65V
+end note
+
+adc_cb -> filter: filter_meas_values(voltage)
+note over filter
+  FIR Filter Processing
+  4-Tap Moving Average
+  Output Smoothed Value
+end note
+filter --> adc_cb: filtered_value
+
+adc_cb -> adc_cb: Calculate Slope
+note over adc_cb
+  slope = (filtered - last_filtered) / 1ms
+  Derivative for Safety Check
+end note
+
+adc_cb -> adc_cb: Update currentEvent
+note over adc_cb
+  if voltage < LIMIT_LOWEST
+    → EVENT_CURRENT_TOO_LOW
+  else if slope > 100 V/s
+    → EVENT_CURRENT_RISING_FAST
+  else if voltage in [LOW, HIGH]
+    → EVENT_CURRENT_OK
+  ...
+end note
+
+adc_cb -> state_machine: (Asynchronously sets currentEvent)
+note over adc_cb
+  currentEvent = EVENT_CURRENT_OK
+  (or other event type)
+end note
+
+adc_cb --> adc_isr: return
+note over adc_isr
+  ISR Epilogue: Pop Registers
+  RETI (Return from Interrupt)
+end note
+
+adc_isr --> main: resume
+
+== Back to Main Loop ==
+note over main
+  Next iteration ready
+  ~1 ms elapsed
+end note
+
+main -> state_machine: StateMachine_Run()
+note over state_machine
+  NOW reads updated currentEvent
+  from ADC Callback
+  
+  State Transition Logic:
+  if (currentState == WELDING_OK)
+    if (currentEvent == EVENT_CURRENT_OK)
+      stay in WELDING_OK
+    else if (currentEvent == WARNING)
+      → STATE_WARNING
+    else if (currentEvent == TOO_HIGH)
+      → STATE_ERROR
+end note
+
+state_machine -> state_machine: switch(currentState)
+state_machine -> gpio: HAL_GPIO_WritePin(...)\nif in ERROR/EMERGENCY
+note over gpio
+  Stop Robot (PA5 = HIGH)
+end note
+
+state_machine -> state_machine: currentEvent = EVENT_NONE
+state_machine --> main: return
+
+== Async: Button Press (PC13) ==
+note over user
+  User presses Button B1
+  PC13: HIGH → LOW
+  (Falling Edge)
+end note
+
+user -> button_isr: EXTI15_10_IRQHandler()
+note over button_isr
+  [stm32f4xx_it.c Line 239]
+  Priority = 2
+  Can interrupt ADC if needed
+end note
+
+button_isr -> button_isr: HAL_GPIO_EXTI_IRQHandler(PIN_13)
+note over button_isr
+  Hardware Interrupt Processing
+  Clear Interrupt Flag
+end note
+
+button_isr -> button_isr: HAL_GPIO_EXTI_Callback(B1_Pin)
+note over button_isr
+  [exampleInterrupts.c Line 136]
+  Button Press Handler
+end note
+
+button_isr -> gpio: stop_robot()
+note over gpio
+  HAL_GPIO_WritePin(GPIOA, PIN_5, SET)
+  Emergency Stop Signal
+end note
+
+button_isr -> button_isr: button_press_count++
+note over button_isr
+  Increment Counter
+  Toggle LED
+end note
+
+button_isr --> main: resume
+
+== Timing Summary ==
+note over adc_isr, state_machine
+  **Timing Breakdown (1 kHz cycle = 1 ms)**
+  
+  0.0 µs:  Timer CC1 Event
+  1.0 µs:  ADC Trigger Detected
+  5.0 µs:  ADC Conversion Complete
+  6.0 µs:  EOC Flag, ADC_IRQHandler Starts
+  10.0 µs: ADC_ConvCpltCallback Starts
+  100.0 µs: Filter Processing
+  200.0 µs: State Machine Update (if in MainLoop)
+  500.0 µs: Next iteration of Main Loop
+  1000.0 µs: Next Timer Event
+end note
+
+@enduml

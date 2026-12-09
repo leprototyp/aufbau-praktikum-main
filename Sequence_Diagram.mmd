@@ -1,0 +1,88 @@
+sequenceDiagram
+    actor User
+    participant Main as Main Loop
+    participant Timer as TIM1 HW
+    participant ADC as ADC1 HW
+    participant ISR as ADC ISR<br/>(IRQHandler)
+    participant Callback as HAL_ADC_<br/>ConvCpltCallback
+    participant Filter as Filter<br/>(FIR)
+    participant SM as State Machine<br/>(StateMachine_Run)
+    participant Button as Button ISR<br/>(EXTI15_10)
+    participant GPIO as GPIO (PA5)<br/>Robot Stop
+
+    rect rgb(200, 220, 255)
+    Note over Main: ===== INITIALIZATION PHASE =====
+    Main->>Main: HAL_Init()
+    Main->>Main: SystemClock_Config()<br/>(84 MHz)
+    Main->>Main: MX_GPIO_Init()
+    Main->>Main: MX_TIM1_Init()<br/>(1 kHz OC Channel 1)
+    Main->>Main: MX_ADC1_Init()
+    Main->>Main: init_current_meas()<br/>(FIR Filter Init)
+    end
+
+    rect rgb(200, 255, 220)
+    Note over Main: ===== INTERRUPT ENABLE PHASE =====
+    Main->>ADC: HAL_ADC_Start_IT(&hadc1)<br/>Enable EOC Interrupt
+    Main->>Timer: HAL_TIM_Base_Start(&htim1)
+    Main->>Timer: HAL_TIM_OC_Start(&htim1, CH1)
+    end
+
+    rect rgb(255, 240, 200)
+    Note over Main,GPIO: ===== MAIN LOOP - 1ST ITERATION =====
+    Main->>SM: StateMachine_Run()
+    SM->>SM: switch(currentState)<br/>Check Event, Update State
+    SM-->>Main: return
+    end
+
+    rect rgb(255, 220, 220)
+    Note over Timer,ADC: ===== TIMER TRIGGER (1 kHz, 1 ms interval) =====
+    Timer->>ADC: Trigger Signal (RISING)
+    Note over ADC: External Trigger Detected<br/>ADC Starts Conversion<br/>~3-5 µs conversion time
+    ADC->>ADC: Conversion Complete<br/>EOC Flag Set
+    end
+
+    rect rgb(220, 255, 220)
+    Note over ISR,Callback: ===== ADC INTERRUPT & CALLBACK =====
+    ADC->>ISR: NVIC→CPU (ADC_IRQn=18)<br/>Latency: ~7-10 µs
+    ISR->>ISR: void ADC_IRQHandler(void)<br/>[stm32f4xx_it.c Line 205]
+    ISR->>Callback: HAL_ADC_ConvCpltCallback(&hadc1)
+    
+    Callback->>Callback: Read ADC Value<br/>voltage = (ADC / 4095) × 3.3V
+    Callback->>Filter: filter_meas_values(voltage)
+    Filter->>Filter: FIR 4-Tap Moving Average
+    Filter-->>Callback: filtered_value
+    
+    Callback->>Callback: Calculate Slope<br/>slope = (filtered - last) / 1ms
+    Callback->>Callback: Update currentEvent<br/>EVENT_CURRENT_OK / WARNING / ERROR
+    Callback-->>ISR: return
+    ISR-->>Main: RETI (Resume Execution)
+    end
+
+    rect rgb(255, 200, 255)
+    Note over Main,SM: ===== BACK TO MAIN LOOP =====
+    Main->>SM: StateMachine_Run()
+    Note over SM: NOW reads updated currentEvent<br/>from ADC Callback<br/><br/>State Transition Logic
+    SM->>SM: switch(currentState)<br/>if CURRENT_OK → stay WELDING_OK<br/>if WARNING → STATE_WARNING<br/>if ERROR → stop_robot()
+    SM->>GPIO: HAL_GPIO_WritePin (PA5)<br/>if ERROR/EMERGENCY
+    GPIO->>GPIO: Stop Robot (PA5 = HIGH)
+    SM->>SM: currentEvent = EVENT_NONE
+    SM-->>Main: return
+    end
+
+    rect rgb(255, 240, 220)
+    Note over User,Button: ===== ASYNC: BUTTON PRESS (PC13) =====
+    User->>Button: Press Button B1<br/>PC13: HIGH → LOW<br/>(Falling Edge)
+    Button->>Button: EXTI15_10_IRQHandler()<br/>Priority = 2
+    Button->>Button: HAL_GPIO_EXTI_IRQHandler(PIN_13)<br/>Clear Interrupt Flag
+    Button->>Button: HAL_GPIO_EXTI_Callback(B1_Pin)<br/>[exampleInterrupts.c Line 136]
+    Button->>GPIO: stop_robot()
+    GPIO->>GPIO: HAL_GPIO_WritePin(GPIOA, PIN_5, SET)
+    Button->>Button: button_press_count++
+    Button->>Button: Toggle LED
+    Button-->>Main: resume
+    end
+
+    rect rgb(200, 200, 255)
+    Note over ISR,SM: ===== TIMING SUMMARY (1 kHz cycle = 1 ms) =====
+    Note right of ISR: 0.0 µs: Timer CC1 Event<br/>1.0 µs: ADC Trigger<br/>5.0 µs: ADC Complete<br/>6.0 µs: IRQ Start<br/>10.0 µs: Callback Start<br/>100.0 µs: Filter<br/>200.0 µs: State Machine<br/>500.0 µs: Next Loop Iter<br/>1000.0 µs: Next Timer Event
+    end

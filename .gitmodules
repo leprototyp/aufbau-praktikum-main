@@ -1,0 +1,3 @@
+[submodule "LearnityGraph"]
+	path = LearnityGraph
+	url = git@gitlab.thga.de:Carsten.Wiecher/learnitygraph.git

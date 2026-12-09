@@ -1,0 +1,12 @@
+# Ninja und Build-Artefakte ignorieren
+*.ninja_deps
+*.elf
+*.obj
+*.su 
+*.map
+*.ninja_log
+build/Debug/.cache/
+build/Debug/.cmake
+build/Debug/.ninja_deps
+build/Debug/.ninja_log
+build/Debug/
